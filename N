@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Arthur's Café</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Roboto', sans-serif; margin:0; background:#fffaf0; color:#4b2e2e; }
+    header { background:#8b5e3c; color:white; padding:20px; text-align:center; font-size:24px; font-weight:bold;}
+    .menu, .cart, .orders { padding:20px; }
+    button { background:#c78b5c; border:none; color:white; padding:10px 20px; margin:5px; border-radius:5px; cursor:pointer;}
+    input[type=text], input[type=number] { padding:5px; margin:5px; border-radius:5px; border:1px solid #ccc; }
+    .hidden { display:none; }
+    .chef-mode { background:#fff3e0; padding:20px; margin-top:10px; border-radius:10px; }
+  </style>
+</head>
+<body>
+  <header>Arthur's Café ☕🍰</header>
+
+  <!-- Customer View -->
+  <div id="customer-view">
+    <h2>Menu</h2>
+    <div id="menu-list"></div>
+    <h3>Cart</h3>
+    <div id="cart-list"></div>
+    <div>Total: £<span id="cart-total">0.00</span></div>
+    <input type="text" id="customer-name" placeholder="Your name">
+    <button id="place-order">Place Order</button>
+  </div>
+
+  <!-- Chef Login -->
+  <div id="chef-login" class="chef-mode">
+    <h2>Chef Mode Login</h2>
+    <input type="text" id="chef-password" placeholder="Enter password">
+    <button id="login-chef">Enter</button>
+    <div id="login-error" style="color:red;"></div>
+  </div>
+
+  <!-- Chef Dashboard -->
+  <div id="chef-view" class="chef-mode hidden">
+    <h2>Chef Dashboard</h2>
+    <h3>Orders</h3>
+    <div id="orders-list"></div>
+
+    <h3>Edit Menu</h3>
+    <input type="text" id="new-item-name" placeholder="Item Name">
+    <input type="number" id="new-item-price" placeholder="Price">
+    <button id="add-item">Add Item</button>
+  </div>
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-messaging-compat.js"></script>
+
+  <script>
+    // --- Firebase Config ---
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT_ID.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+    const messaging = firebase.messaging();
+
+    // --- Push Notifications (Browser Only) ---
+    async function requestPermission() {
+      try {
+        const permission = await Notification.requestPermission();
+        if(permission !== "granted") { alert("Enable notifications to get updates"); }
+      } catch(e) { console.log(e); }
+    }
+    requestPermission();
+
+    function notify(title, message) {
+      if(Notification.permission === "granted") {
+        new Notification(title, { body: message });
+      }
+    }
+
+    // --- Customer Cart ---
+    let cart = [];
+    function renderMenu(items){
+      const menuList = document.getElementById('menu-list');
+      menuList.innerHTML = '';
+      items.forEach(item => {
+        const div = document.createElement('div');
+        div.innerHTML = `${item.name} - £${item.price.toFixed(2)} 
+          <button onclick="addToCart('${item.id}','${item.name}',${item.price})">Add</button>`;
+        menuList.appendChild(div);
+      });
+    }
+    function addToCart(id,name,price){ cart.push({id,name,price}); renderCart(); }
+    function renderCart(){
+      const cartList = document.getElementById('cart-list');
+      cartList.innerHTML = '';
+      let total = 0;
+      cart.forEach((item,index)=>{
+        total += item.price;
+        const div = document.createElement('div');
+        div.innerHTML = `${item.name} - £${item.price.toFixed(2)} 
+        <button onclick="removeFromCart(${index})">Remove</button>`;
+        cartList.appendChild(div);
+      });
+      document.getElementById('cart-total').innerText = total.toFixed(2);
+    }
+    function removeFromCart(index){ cart.splice(index,1); renderCart(); }
+
+    document.getElementById('place-order').onclick = async ()=>{
+      const name = document.getElementById('customer-name').value;
+      if(!name || cart.length===0){ alert("Fill name & cart!"); return;}
+      await db.collection('orders').add({
+        customerName:name,
+        items:cart,
+        status:'Received',
+        timestamp: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      alert("Order placed! The chef will update you shortly.");
+      cart = []; renderCart();
+    }
+
+    // --- Chef Mode ---
+    const CHEF_PASSWORD = "3469";
+    document.getElementById('login-chef').onclick = ()=>{
+      if(document.getElementById('chef-password').value === CHEF_PASSWORD){
+        document.getElementById('chef-view').classList.remove('hidden');
+        document.getElementById('chef-login').classList.add('hidden');
+        loadMenu(); loadOrders();
+      } else { document.getElementById('login-error').innerText = "Wrong password!"; }
+    }
+
+    // --- Menu Editing ---
+    function loadMenu(){
+      db.collection('menuItems').onSnapshot(snapshot=>{
+        const menuItems = [];
+        snapshot.forEach(doc=>{ menuItems.push({id:doc.id,...doc.data()}); });
+        renderMenu(menuItems);
+      });
+    }
+    document.getElementById('add-item').onclick = ()=>{
+      const name = document.getElementById('new-item-name').value;
+      const price = parseFloat(document.getElementById('new-item-price').value);
+      if(!name || isNaN(price)){ alert("Enter name & price"); return; }
+      db.collection('menuItems').add({name, price});
+      document.getElementById('new-item-name').value=''; document.getElementById('new-item-price').value='';
+    }
+
+    // --- Orders & Status ---
+    function loadOrders(){
+      db.collection('orders').orderBy('timestamp','desc').onSnapshot(snapshot=>{
+        const ordersList = document.getElementById('orders-list');
+        ordersList.innerHTML='';
+        snapshot.forEach(doc=>{
+          const order = doc.data();
+          const div = document.createElement('div');
+          div.innerHTML = `
+            <b>Order ${doc.id}</b> - ${order.customerName} - Status: ${order.status}<br>
+            Items: ${order.items.map(i=>i.name).join(', ')}<br>
+            <button onclick="updateStatus('${doc.id}','Preparing')">Preparing</button>
+            <button onclick="updateStatus('${doc.id}','Ready')">Ready</button>
+          `;
+          ordersList.appendChild(div);
+        });
+      });
+    }
+
+    async function updateStatus(id,status){
+      await db.collection('orders').doc(id).update({status});
+      const doc = await db.collection('orders').doc(id).get();
+      const order = doc.data();
+      // Notify customer in-browser
+      notify(`Order ${status}`, `Hi ${order.customerName}, your order is now ${status}!`);
+    }
+  </script>
+</body>
+</html>
